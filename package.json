@@ -1,0 +1,27 @@
+{
+  "name": "waybackmovie",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "setup:hooks": "bash scripts/setup-hooks.sh",
+    "postinstall": "npm run setup:hooks"
+  },
+  "dependencies": {
+    "next": "latest",
+    "playwright": "latest",
+    "react": "latest",
+    "react-dom": "latest"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "tailwindcss": "^4",
+    "typescript": "latest"
+  }
+}
