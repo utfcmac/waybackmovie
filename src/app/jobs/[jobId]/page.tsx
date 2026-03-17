@@ -1,6 +1,6 @@
 "use client";
 
-import { use } from "react";
+import { use, useState, useCallback } from "react";
 import Link from "next/link";
 import { useJobEvents } from "@/hooks/use-job-events";
 import { ProgressTracker } from "@/components/progress-tracker";
@@ -14,10 +14,31 @@ export default function JobPage({
 }) {
   const { jobId } = use(params);
   const state = useJobEvents(jobId);
+  const [edited, setEdited] = useState(false);
+  const [reencoding, setReencoding] = useState(false);
+  const [videoKey, setVideoKey] = useState(0);
 
   const handleCancel = async () => {
     await fetch(`/api/jobs/${jobId}`, { method: "DELETE" });
   };
+
+  const handleFrameEdited = useCallback(() => {
+    setEdited(true);
+  }, []);
+
+  const handleReencode = async () => {
+    setReencoding(true);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/reencode`, { method: "POST" });
+      if (res.ok) {
+        setEdited(false);
+        setVideoKey((k) => k + 1);
+      }
+    } catch { /* ignore */ }
+    setReencoding(false);
+  };
+
+  const isEncoding = state.stage === "ENCODING";
 
   return (
     <main className="min-h-screen p-8">
@@ -69,14 +90,38 @@ export default function JobPage({
         {/* Frame Preview */}
         {state.frames.length > 0 && (
           <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
-            <FramePreview jobId={jobId} frames={state.frames} />
+            <FramePreview
+              jobId={jobId}
+              frames={state.frames}
+              stage={state.stage}
+              onFrameEdited={handleFrameEdited}
+            />
+          </div>
+        )}
+
+        {/* Re-encode button */}
+        {edited && state.stage === "COMPLETE" && (
+          <div className="rounded-lg border border-[var(--accent)]/30 bg-[var(--accent)]/5 p-4 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium">Frames have been edited</p>
+              <p className="text-xs text-[var(--muted)]">
+                Re-generate the video to apply your changes.
+              </p>
+            </div>
+            <button
+              onClick={handleReencode}
+              disabled={reencoding || isEncoding}
+              className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+            >
+              {reencoding || isEncoding ? "Encoding..." : "Re-generate video"}
+            </button>
           </div>
         )}
 
         {/* Video Player */}
         {state.stage === "COMPLETE" && (
           <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
-            <VideoPlayer jobId={jobId} />
+            <VideoPlayer jobId={jobId} key={videoKey} version={videoKey} />
           </div>
         )}
 

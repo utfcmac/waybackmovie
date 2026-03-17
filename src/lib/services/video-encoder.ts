@@ -9,6 +9,8 @@ export interface EncodeOptions {
   holdSeconds?: number;
   resolution?: { width: number; height: number };
   onProgress?: (percent: number) => void;
+  /** Optional explicit list of frame files. If omitted, scans inputDir. */
+  frameFiles?: string[];
 }
 
 /**
@@ -66,7 +68,7 @@ export async function encode(options: EncodeOptions): Promise<string> {
   const height =
     options.resolution?.height ?? CONFIG.screenshot.viewport.height;
 
-  const frameFiles = await getOrderedFrames(options.inputDir);
+  const frameFiles = options.frameFiles ?? await getOrderedFrames(options.inputDir);
   if (frameFiles.length === 0) {
     throw new Error("No frames found to encode");
   }

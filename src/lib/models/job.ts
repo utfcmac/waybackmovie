@@ -53,6 +53,8 @@ export interface Job {
   options: JobOptions;
   stage: JobStage;
   progress: JobProgress;
+  /** Sampled snapshots in order (1:1 with frames by index) */
+  snapshots: CdxRecord[];
   frames: FrameResult[];
   videoPath: string | null;
   errors: string[];
@@ -60,6 +62,8 @@ export interface Job {
   updatedAt: Date;
   cancellationToken: { cancelled: boolean };
   tempDir: string;
+  /** True if frames were edited after initial capture */
+  edited: boolean;
 }
 
 export interface SSEEvent {

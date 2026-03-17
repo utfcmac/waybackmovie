@@ -11,7 +11,7 @@ import {
 import { CONFIG } from "@/lib/config";
 import { normalizeUrl } from "@/lib/utils/url-validator";
 import { createTempDir, cleanupTempDir } from "@/lib/utils/temp-dir";
-import { estimateCount, fetchAllSnapshots } from "./cdx-client";
+import { estimateCount, fetchAllSnapshots, fetchNeighborSnapshots } from "./cdx-client";
 import { determineStrategy, sampleSnapshots } from "./snapshot-sampler";
 import { ScreenshotEngine } from "./screenshot-engine";
 import { encode as encodeVideo, checkFfmpeg } from "./video-encoder";
@@ -42,6 +42,7 @@ class JobManager {
       options,
       stage: "QUEUED",
       progress: createInitialProgress(),
+      snapshots: [],
       frames: [],
       videoPath: null,
       errors: [],
@@ -49,6 +50,7 @@ class JobManager {
       updatedAt: new Date(),
       cancellationToken: { cancelled: false },
       tempDir,
+      edited: false,
     };
 
     this.jobs.set(jobId, job);
@@ -125,6 +127,221 @@ class JobManager {
     return () => {
       this.listeners.get(jobId)?.delete(listener);
     };
+  }
+
+  /**
+   * Delete a frame from a completed job.
+   * Removes the PNG file and marks the frame as deleted.
+   */
+  async deleteFrame(jobId: string, frameIndex: number): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.stage !== "COMPLETE") return false;
+
+    const frame = job.frames.find((f) => f.index === frameIndex);
+    if (!frame) return false;
+
+    // Delete the PNG file
+    if (frame.path) {
+      try {
+        const fs = await import("fs/promises");
+        await fs.unlink(frame.path);
+      } catch { /* file may already be gone */ }
+    }
+
+    // Remove from frames array
+    job.frames = job.frames.filter((f) => f.index !== frameIndex);
+    job.edited = true;
+    job.updatedAt = new Date();
+
+    this.emit(jobId, {
+      type: "job:frame-deleted",
+      data: { index: frameIndex },
+    });
+
+    return true;
+  }
+
+  /**
+   * Re-capture a frame using the same snapshot.
+   */
+  async recaptureFrame(jobId: string, frameIndex: number): Promise<FrameResult | null> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.stage !== "COMPLETE") return null;
+
+    const snapshot = job.snapshots[frameIndex];
+    if (!snapshot) return null;
+
+    return this.captureOneFrame(job, frameIndex, snapshot);
+  }
+
+  /**
+   * Re-capture a frame using a nearby alternative snapshot.
+   */
+  async recaptureAlternative(
+    jobId: string,
+    frameIndex: number,
+    alternativeTimestamp: string
+  ): Promise<FrameResult | null> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.stage !== "COMPLETE") return null;
+
+    const originalSnapshot = job.snapshots[frameIndex];
+    if (!originalSnapshot) return null;
+
+    // Use the alternative timestamp with the same URL
+    const altSnapshot: CdxRecord = {
+      ...originalSnapshot,
+      timestamp: alternativeTimestamp,
+    };
+
+    // Update the stored snapshot
+    job.snapshots[frameIndex] = altSnapshot;
+
+    return this.captureOneFrame(job, frameIndex, altSnapshot);
+  }
+
+  /**
+   * Get nearby alternative snapshots for a frame.
+   */
+  async getAlternatives(jobId: string, frameIndex: number): Promise<CdxRecord[]> {
+    const job = this.jobs.get(jobId);
+    if (!job) return [];
+
+    const snapshot = job.snapshots[frameIndex];
+    if (!snapshot) return [];
+
+    return fetchNeighborSnapshots(job.url, snapshot.timestamp, 5);
+  }
+
+  /**
+   * Re-encode the video after frame edits.
+   */
+  async reencode(jobId: string): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.stage !== "COMPLETE") return false;
+
+    const successFrames = job.frames.filter((f) => f.success);
+    if (successFrames.length < 2) return false;
+
+    // Re-number frame files to be sequential (required for FFmpeg concat)
+    const fs = await import("fs/promises");
+    const reindexedDir = job.tempDir;
+
+    // Build ordered list of existing frame PNGs
+    const orderedPaths: string[] = [];
+    for (const frame of successFrames.sort((a, b) => a.index - b.index)) {
+      if (frame.path) {
+        try {
+          await fs.access(frame.path);
+          orderedPaths.push(frame.path);
+        } catch { /* skip missing files */ }
+      }
+    }
+
+    if (orderedPaths.length < 2) return false;
+
+    // Signal re-encoding via SSE
+    job.stage = "ENCODING";
+    job.progress.encoding = { percent: 0, done: false };
+    this.emit(jobId, {
+      type: "job:stage",
+      data: { stage: "ENCODING", progress: job.progress },
+    });
+
+    try {
+      const videoPath = path.join(job.tempDir, "output.mp4");
+
+      // Delete old video
+      try { await fs.unlink(videoPath); } catch { /* ok */ }
+
+      await encodeVideo({
+        inputDir: job.tempDir,
+        outputPath: videoPath,
+        frameFiles: orderedPaths,
+        holdSeconds: job.options.holdSeconds,
+        resolution: job.options.resolution,
+        onProgress: (percent: number) => {
+          job.progress.encoding = { percent, done: percent >= 100 };
+          this.emit(jobId, {
+            type: "job:progress",
+            data: { stage: "ENCODING", progress: job.progress },
+          });
+        },
+      });
+
+      job.videoPath = videoPath;
+      job.progress.encoding = { percent: 100, done: true };
+      job.stage = "COMPLETE";
+      job.edited = false;
+      job.updatedAt = new Date();
+
+      this.emit(jobId, {
+        type: "job:complete",
+        data: { progress: job.progress },
+      });
+
+      return true;
+    } catch (err) {
+      job.stage = "COMPLETE"; // Revert to COMPLETE so user can retry
+      const msg = err instanceof Error ? err.message : "Re-encode failed";
+      job.errors.push(msg);
+      this.emit(jobId, { type: "job:error", data: { error: msg } });
+      return false;
+    }
+  }
+
+  /**
+   * Capture a single frame for re-capture operations.
+   */
+  private async captureOneFrame(
+    job: Job,
+    frameIndex: number,
+    snapshot: CdxRecord
+  ): Promise<FrameResult> {
+    const framePath = path.join(
+      job.tempDir,
+      `frame-${String(frameIndex).padStart(6, "0")}.png`
+    );
+
+    const engine = new ScreenshotEngine();
+    await engine.initialize();
+
+    try {
+      let result = await engine.captureFrame(snapshot, framePath, true);
+      result.index = frameIndex;
+
+      // Retry with JS disabled if needed
+      if (!result.success && result.retryable) {
+        result = await engine.captureFrame(snapshot, framePath, false);
+        result.index = frameIndex;
+      }
+
+      // Update the frame in the job
+      const existingIdx = job.frames.findIndex((f) => f.index === frameIndex);
+      if (existingIdx >= 0) {
+        job.frames[existingIdx] = result;
+      } else {
+        job.frames.push(result);
+        job.frames.sort((a, b) => a.index - b.index);
+      }
+
+      job.edited = true;
+      job.updatedAt = new Date();
+
+      this.emit(job.id, {
+        type: result.success ? "job:frame-updated" : "job:frame-failed",
+        data: {
+          index: frameIndex,
+          timestamp: snapshot.timestamp,
+          success: result.success,
+          error: result.error,
+        },
+      });
+
+      return result;
+    } finally {
+      await engine.destroy();
+    }
   }
 
   private emit(jobId: string, event: SSEEvent) {
@@ -233,6 +450,7 @@ class JobManager {
       }
 
       const selected = sampleSnapshots(allRecords, strategy.targetFrames);
+      job.snapshots = selected;
 
       job.progress.sampling = {
         totalSnapshots: allRecords.length,
@@ -333,22 +551,7 @@ class JobManager {
         data: { progress: job.progress },
       });
 
-      // Schedule frame cleanup (keep video)
-      setTimeout(async () => {
-        try {
-          const fs = await import("fs/promises");
-          const files = await fs.readdir(job.tempDir);
-          for (const file of files) {
-            if (file.startsWith("frame-") || file === "frames.txt") {
-              await fs.unlink(path.join(job.tempDir, file));
-            }
-          }
-        } catch {
-          // Ignore cleanup errors
-        }
-      }, CONFIG.job.frameCleanupDelayMs);
-
-      // Schedule full cleanup
+      // Schedule full cleanup (frames + video together, keep them for editing)
       setTimeout(() => this.cleanup(job.id), CONFIG.job.videoRetentionMs);
     } finally {
       this.activeJobs = Math.max(0, this.activeJobs - 1);

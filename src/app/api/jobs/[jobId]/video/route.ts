@@ -30,7 +30,7 @@ export async function GET(
         "Content-Type": "video/mp4",
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Content-Length": String(data.length),
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": "no-cache",
       },
     });
   } catch {

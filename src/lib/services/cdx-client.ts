@@ -96,6 +96,101 @@ export async function estimateCount(url: string): Promise<CdxEstimate> {
  * Fetch all snapshots using resumeKey-based pagination.
  * Yields pages of CdxRecords.
  */
+/**
+ * Find nearby snapshots for a given URL and timestamp.
+ * Returns up to `count` snapshots closest to the given timestamp (excluding it).
+ * Useful for finding alternatives when a snapshot renders badly.
+ */
+export async function fetchNeighborSnapshots(
+  url: string,
+  timestamp: string,
+  count = 5
+): Promise<CdxRecord[]> {
+  await rateLimiter.wait();
+
+  // Fetch a window of snapshots around the timestamp
+  // We request a few before and a few after
+  const results: CdxRecord[] = [];
+
+  // Snapshots just before the given timestamp
+  const beforeParams = new URLSearchParams({
+    url,
+    output: "json",
+    fl: "timestamp,original,statuscode,digest",
+    filter: "statuscode:200",
+    to: timestamp,
+    limit: `-${count}`,
+  });
+
+  // Snapshots just after the given timestamp
+  const afterParams = new URLSearchParams({
+    url,
+    output: "json",
+    fl: "timestamp,original,statuscode,digest",
+    filter: "statuscode:200",
+    from: timestamp,
+    limit: String(count + 1), // +1 because 'from' is inclusive
+  });
+
+  const fetchRecords = async (params: URLSearchParams): Promise<CdxRecord[]> => {
+    try {
+      const res = await withRetry(
+        async () => {
+          const r = await fetch(`${CONFIG.cdx.baseUrl}?${params}`, {
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!r.ok) throw new Error(`CDX API error: ${r.status}`);
+          return r;
+        },
+        { maxRetries: 2, baseDelayMs: 2_000 }
+      );
+
+      const data = await res.json();
+      if (!Array.isArray(data) || data.length <= 1) return [];
+
+      const records: CdxRecord[] = [];
+      for (let i = 1; i < data.length; i++) {
+        const row = data[i];
+        if (Array.isArray(row) && row.length >= 4) {
+          records.push({
+            timestamp: row[0],
+            original: row[1],
+            statuscode: row[2],
+            digest: row[3],
+          });
+        }
+      }
+      return records;
+    } catch {
+      return [];
+    }
+  };
+
+  await rateLimiter.wait();
+  const [before, after] = await Promise.all([
+    fetchRecords(beforeParams),
+    fetchRecords(afterParams),
+  ]);
+
+  // Merge and deduplicate, exclude exact match
+  const seen = new Set<string>();
+  for (const r of [...before, ...after]) {
+    if (r.timestamp !== timestamp && !seen.has(r.timestamp)) {
+      seen.add(r.timestamp);
+      results.push(r);
+    }
+  }
+
+  // Sort by proximity to the target timestamp
+  results.sort(
+    (a, b) =>
+      Math.abs(Number(a.timestamp) - Number(timestamp)) -
+      Math.abs(Number(b.timestamp) - Number(timestamp))
+  );
+
+  return results.slice(0, count);
+}
+
 export async function* fetchAllSnapshots(
   url: string,
   options: CdxFetchOptions = {}

@@ -1,16 +1,25 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useCallback } from "react";
 import { useJobEvents } from "@/hooks/use-job-events";
 import { ProgressTracker } from "@/components/progress-tracker";
 import { FramePreview } from "@/components/frame-preview";
 import { VideoPlayer } from "@/components/video-player";
+
+interface JobOptions {
+  maxFrames?: number;
+  dateRange?: { from: string; to: string };
+}
 
 export default function Home() {
   const [url, setUrl] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [maxFrames, setMaxFrames] = useState(180);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const dashboardRef = useRef<HTMLDivElement>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -20,10 +29,20 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
+      const options: JobOptions = {
+        maxFrames,
+      };
+      if (dateFrom || dateTo) {
+        options.dateRange = {
+          from: dateFrom ? dateFrom.replace(/-/g, "") : "",
+          to: dateTo ? dateTo.replace(/-/g, "") : "",
+        };
+      }
+
       const res = await fetch("/api/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url, options }),
       });
       if (!res.ok) {
         const data = await res.json();
@@ -60,7 +79,7 @@ export default function Home() {
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="w-full max-w-xl space-y-4">
+          <form onSubmit={handleSubmit} className="w-full max-w-xl space-y-3">
             <div className="flex gap-2">
               <input
                 type="text"
@@ -89,6 +108,76 @@ export default function Home() {
               )}
             </div>
 
+            {/* Settings toggle */}
+            {!jobId && (
+              <button
+                type="button"
+                onClick={() => setShowSettings(!showSettings)}
+                className="text-xs text-[var(--muted)] hover:text-[var(--foreground)] transition-colors"
+              >
+                {showSettings ? "▾ Hide settings" : "▸ Settings"}
+              </button>
+            )}
+
+            {/* Settings panel */}
+            {showSettings && !jobId && (
+              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 space-y-4">
+                {/* Max Frames */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-[var(--muted)]">
+                      Number of frames
+                    </label>
+                    <span className="text-xs text-[var(--muted)] tabular-nums">
+                      {maxFrames}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={500}
+                    step={10}
+                    value={maxFrames}
+                    onChange={(e) => setMaxFrames(Number(e.target.value))}
+                    className="w-full accent-[var(--accent)]"
+                  />
+                  <div className="flex justify-between text-[10px] text-[var(--muted)]">
+                    <span>20 (fast)</span>
+                    <span>500 (detailed)</span>
+                  </div>
+                </div>
+
+                {/* Date Range */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[var(--muted)]">
+                    Date range (optional)
+                  </label>
+                  <div className="flex gap-2 items-center">
+                    <input
+                      type="date"
+                      value={dateFrom}
+                      onChange={(e) => setDateFrom(e.target.value)}
+                      min="1996-01-01"
+                      max={new Date().toISOString().slice(0, 10)}
+                      className="flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-xs text-[var(--foreground)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                    <span className="text-xs text-[var(--muted)]">to</span>
+                    <input
+                      type="date"
+                      value={dateTo}
+                      onChange={(e) => setDateTo(e.target.value)}
+                      min="1996-01-01"
+                      max={new Date().toISOString().slice(0, 10)}
+                      className="flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-xs text-[var(--foreground)] focus:outline-none focus:border-[var(--accent)]"
+                    />
+                  </div>
+                  <p className="text-[10px] text-[var(--muted)]">
+                    Leave empty for the full archive range (from 1996)
+                  </p>
+                </div>
+              </div>
+            )}
+
             {error && (
               <p className="text-sm text-[var(--error)]">{error}</p>
             )}
@@ -110,8 +199,28 @@ export default function Home() {
 
 function JobDashboard({ jobId, onCancel }: { jobId: string; onCancel: () => void }) {
   const state = useJobEvents(jobId);
+  const [edited, setEdited] = useState(false);
+  const [reencoding, setReencoding] = useState(false);
+  const [videoKey, setVideoKey] = useState(0);
 
   const isFinished = ["COMPLETE", "ERROR", "CANCELLED"].includes(state.stage);
+  const isEncoding = state.stage === "ENCODING";
+
+  const handleFrameEdited = useCallback(() => {
+    setEdited(true);
+  }, []);
+
+  const handleReencode = async () => {
+    setReencoding(true);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}/reencode`, { method: "POST" });
+      if (res.ok) {
+        setEdited(false);
+        setVideoKey((k) => k + 1);
+      }
+    } catch { /* ignore */ }
+    setReencoding(false);
+  };
 
   return (
     <div className="space-y-6">
@@ -151,14 +260,38 @@ function JobDashboard({ jobId, onCancel }: { jobId: string; onCancel: () => void
       {/* Frame Preview */}
       {state.frames.length > 0 && (
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
-          <FramePreview jobId={jobId} frames={state.frames} />
+          <FramePreview
+            jobId={jobId}
+            frames={state.frames}
+            stage={state.stage}
+            onFrameEdited={handleFrameEdited}
+          />
+        </div>
+      )}
+
+      {/* Re-encode button */}
+      {edited && state.stage === "COMPLETE" && (
+        <div className="rounded-lg border border-[var(--accent)]/30 bg-[var(--accent)]/5 p-4 flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium">Frames have been edited</p>
+            <p className="text-xs text-[var(--muted)]">
+              Re-generate the video to apply your changes.
+            </p>
+          </div>
+          <button
+            onClick={handleReencode}
+            disabled={reencoding || isEncoding}
+            className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:opacity-90 transition-opacity disabled:opacity-50"
+          >
+            {reencoding || isEncoding ? "Encoding..." : "Re-generate video"}
+          </button>
         </div>
       )}
 
       {/* Video Player */}
       {state.stage === "COMPLETE" && (
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
-          <VideoPlayer jobId={jobId} />
+          <VideoPlayer jobId={jobId} key={videoKey} version={videoKey} />
         </div>
       )}
 

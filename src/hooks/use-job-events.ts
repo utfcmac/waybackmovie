@@ -35,6 +35,8 @@ type Action =
   | { type: "SET_STAGE"; payload: { stage: string; progress?: JobState["progress"] } }
   | { type: "UPDATE_PROGRESS"; payload: Partial<JobState["progress"]> }
   | { type: "ADD_FRAME"; payload: JobState["frames"][0] }
+  | { type: "UPDATE_FRAME"; payload: JobState["frames"][0] }
+  | { type: "DELETE_FRAME"; payload: { index: number } }
   | { type: "ADD_ERROR"; payload: string }
   | { type: "SET_CONNECTED"; payload: boolean };
 
@@ -57,6 +59,18 @@ function reducer(state: JobState, action: Action): JobState {
       return {
         ...state,
         frames: [...state.frames, action.payload],
+      };
+    case "UPDATE_FRAME":
+      return {
+        ...state,
+        frames: state.frames.map((f) =>
+          f.index === action.payload.index ? action.payload : f
+        ),
+      };
+    case "DELETE_FRAME":
+      return {
+        ...state,
+        frames: state.frames.filter((f) => f.index !== action.payload.index),
       };
     case "ADD_ERROR":
       return {
@@ -187,6 +201,24 @@ export function useJobEvents(jobId: string) {
     es.addEventListener("job:complete", (e) => {
       const data = JSON.parse(e.data);
       dispatch({ type: "SET_STAGE", payload: { stage: "COMPLETE", progress: data.progress } });
+    });
+
+    es.addEventListener("job:frame-updated", (e) => {
+      const data = JSON.parse(e.data);
+      dispatch({
+        type: "UPDATE_FRAME",
+        payload: {
+          index: data.index,
+          timestamp: data.timestamp,
+          success: data.success,
+          error: data.error,
+        },
+      });
+    });
+
+    es.addEventListener("job:frame-deleted", (e) => {
+      const data = JSON.parse(e.data);
+      dispatch({ type: "DELETE_FRAME", payload: { index: data.index } });
     });
 
     es.addEventListener("job:cancelled", () => {
