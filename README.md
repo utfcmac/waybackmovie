@@ -572,14 +572,6 @@ curl -X POST http://localhost:3000/api/jobs \
   }'
 ```
 
-## 🗺️ Roadmap
-
-- [x] **Phase 1: MVP** - Core pipeline end-to-end (CDX, sampling, screenshots, encoding, basic UI)
-- [x] **Phase 2: Real-time Dashboard** - Enhanced progress tracking, live filmstrip
-- [x] **Phase 3: Polish** - Settings panel (frame count, date range), post-processing (delete/recapture/swap frames), re-encode, date overlay
-- [ ] **Phase 4: Extensions** - GIF export, persistent jobs, cloud storage
-- [ ] **Phase 5: Advanced Features** - Diff detection, frame deduplication, custom sampling strategies
-
 ## 🤝 Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
