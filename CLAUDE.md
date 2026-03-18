@@ -56,6 +56,10 @@ The `JobManager` (singleton in `src/lib/services/job-manager.ts`) orchestrates t
 | `/api/jobs/[jobId]` | DELETE | Cancel job |
 | `/api/jobs/[jobId]/events` | GET | SSE stream |
 | `/api/jobs/[jobId]/frames/[index]` | GET | Serve frame PNG |
+| `/api/jobs/[jobId]/frames/[index]` | DELETE | Delete a frame |
+| `/api/jobs/[jobId]/frames/[index]/recapture` | POST | Re-capture frame (same or alt timestamp) |
+| `/api/jobs/[jobId]/frames/[index]/alternatives` | GET | Nearby snapshots for frame swap |
+| `/api/jobs/[jobId]/reencode` | POST | Re-encode video after frame edits |
 | `/api/jobs/[jobId]/video` | GET | Download MP4 |
 | `/api/snapshots` | GET | Quick snapshot estimate |
 
@@ -126,3 +130,4 @@ The `JobManager` (singleton in `src/lib/services/job-manager.ts`) orchestrates t
 - Video files are temporary (deleted after 2 hours)
 - No GIF export yet (planned for Phase 4)
 - Video uses crossfade transitions (2s hold, ~0.5s blend, 15 FPS output via `framerate` filter)
+- Date overlay uses sharp (SVG text on PNG) instead of FFmpeg drawtext (not available in all FFmpeg builds)

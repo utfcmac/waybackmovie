@@ -227,13 +227,15 @@ class JobManager {
     const fs = await import("fs/promises");
     const reindexedDir = job.tempDir;
 
-    // Build ordered list of existing frame PNGs
+    // Build ordered list of existing frame PNGs and their timestamps
     const orderedPaths: string[] = [];
+    const orderedTimestamps: string[] = [];
     for (const frame of successFrames.sort((a, b) => a.index - b.index)) {
       if (frame.path) {
         try {
           await fs.access(frame.path);
           orderedPaths.push(frame.path);
+          orderedTimestamps.push(frame.timestamp);
         } catch { /* skip missing files */ }
       }
     }
@@ -260,6 +262,8 @@ class JobManager {
         frameFiles: orderedPaths,
         holdSeconds: job.options.holdSeconds,
         resolution: job.options.resolution,
+        timestamps: orderedTimestamps,
+        overlay: job.options.overlay?.enabled ? { dateFormat: job.options.overlay.dateFormat } : undefined,
         onProgress: (percent: number) => {
           job.progress.encoding = { percent, done: percent >= 100 };
           this.emit(jobId, {
@@ -528,11 +532,15 @@ class JobManager {
       this.updateStage(job, "ENCODING");
       const videoPath = path.join(job.tempDir, "output.mp4");
 
+      const successFrames = job.frames.filter((f) => f.success).sort((a, b) => a.index - b.index);
+
       await encodeVideo({
         inputDir: job.tempDir,
         outputPath: videoPath,
         holdSeconds: job.options.holdSeconds,
         resolution: job.options.resolution,
+        timestamps: successFrames.map((f) => f.timestamp),
+        overlay: job.options.overlay?.enabled ? { dateFormat: job.options.overlay.dateFormat } : undefined,
         onProgress: (percent: number) => {
           job.progress.encoding = { percent, done: percent >= 100 };
           this.emit(job.id, {

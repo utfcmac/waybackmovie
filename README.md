@@ -28,6 +28,9 @@ WaybackMovie fetches archived snapshots from the [Wayback Machine](https://web.a
 - 🎞️ **Interactive preview**: Watch frames being captured in a scrollable filmstrip
 - 🎥 **Production ready**: Automatic retry, adaptive rate limiting, exponential backoff, cleanup
 - 🎞️ **Smooth output**: Crossfade transitions between frames, configurable hold time
+- ✏️ **Post-processing**: Delete, re-capture, or swap frames with alternative snapshots after capture
+- 📅 **Date overlay**: Optional date stamp burned into the video (EU or US format)
+- ⚙️ **Settings panel**: Adjustable frame count, date range filter, overlay options
 
 > [!CAUTION]
 > This tool makes heavy use of archive.org resources. Respect rate limits and be mindful of server load. The tool includes built-in adaptive rate limiting (~6 requests/minute with automatic backoff), but intensive use can still impact archive.org's infrastructure.
@@ -42,6 +45,8 @@ WaybackMovie fetches archived snapshots from the [Wayback Machine](https://web.a
 - 📊 **Multi-stage progress**: Track analyzing, sampling, screenshotting, and encoding phases
 - 🖼️ **Live filmstrip**: Watch frames appear in real-time with click-to-enlarge
 - 📄 **Detailed job status**: View current timestamp, success/failure counts, warnings
+- ✂️ **Frame editing**: Delete unwanted frames, re-capture, or swap with nearby snapshots
+- 🔄 **Re-encode on demand**: Re-generate the video after editing frames
 - 📥 **In-browser playback**: HTML5 video player with download option
 - 💾 **Temporary storage**: Auto-cleanup of frames and videos after configurable retention periods
 - 📈 **Error resilience**: Automatic retry with JS disabled, exponential backoff, fallback strategies
@@ -129,6 +134,10 @@ Content-Type: application/json
     "dateRange": {
       "from": "19960101",
       "to": "20251231"
+    },
+    "overlay": {
+      "enabled": true,
+      "dateFormat": "eu"
     }
   }
 }
@@ -198,6 +207,8 @@ Server-Sent Events stream for real-time updates.
 - `job:error` - Error occurred
 - `job:complete` - Job finished successfully
 - `job:cancelled` - Job was cancelled
+- `job:frame-updated` - Frame was re-captured or swapped
+- `job:frame-deleted` - Frame was deleted
 
 ### Cancel Running Job
 
@@ -212,6 +223,41 @@ GET /api/jobs/:jobId/frames/:index
 ```
 
 Returns individual frame as PNG.
+
+### Delete a Frame
+
+```bash
+DELETE /api/jobs/:jobId/frames/:index
+```
+
+Removes a frame from the job (requires re-encode to apply).
+
+### Re-capture a Frame
+
+```bash
+POST /api/jobs/:jobId/frames/:index/recapture
+Content-Type: application/json
+
+{ "timestamp": "20150301120000" }
+```
+
+Re-captures a frame with the same or a different Wayback timestamp.
+
+### Get Alternative Snapshots
+
+```bash
+GET /api/jobs/:jobId/frames/:index/alternatives
+```
+
+Returns nearby snapshots that can be used to replace the current frame.
+
+### Re-encode Video
+
+```bash
+POST /api/jobs/:jobId/reencode
+```
+
+Re-generates the video after frame edits (deletions, re-captures, swaps).
 
 ### Download Video
 
@@ -296,7 +342,10 @@ waybackmovie/
 │   │       ├── jobs/route.ts             # POST: create job
 │   │       ├── jobs/[jobId]/route.ts     # GET: status, DELETE: cancel
 │   │       ├── jobs/[jobId]/events/      # GET: SSE stream
-│   │       ├── jobs/[jobId]/frames/      # GET: individual frame images
+│   │       ├── jobs/[jobId]/frames/      # GET/DELETE: frame images
+│   │       ├── jobs/[jobId]/frames/*/recapture/    # POST: re-capture frame
+│   │       ├── jobs/[jobId]/frames/*/alternatives/ # GET: nearby snapshots
+│   │       ├── jobs/[jobId]/reencode/   # POST: re-encode after edits
 │   │       ├── jobs/[jobId]/video/       # GET: download MP4
 │   │       └── snapshots/route.ts        # GET: snapshot count estimate
 │   ├── components/
@@ -527,8 +576,8 @@ curl -X POST http://localhost:3000/api/jobs \
 
 - [x] **Phase 1: MVP** - Core pipeline end-to-end (CDX, sampling, screenshots, encoding, basic UI)
 - [x] **Phase 2: Real-time Dashboard** - Enhanced progress tracking, live filmstrip
-- [ ] **Phase 3: Polish** - Date range picker, FPS/resolution options, improved error UX
-- [ ] **Phase 4: Extensions** - GIF export, date overlay on frames, persistent jobs, cloud storage
+- [x] **Phase 3: Polish** - Settings panel (frame count, date range), post-processing (delete/recapture/swap frames), re-encode, date overlay
+- [ ] **Phase 4: Extensions** - GIF export, persistent jobs, cloud storage
 - [ ] **Phase 5: Advanced Features** - Diff detection, frame deduplication, custom sampling strategies
 
 ## 🤝 Contributing

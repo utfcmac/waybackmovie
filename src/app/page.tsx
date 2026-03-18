@@ -9,6 +9,7 @@ import { VideoPlayer } from "@/components/video-player";
 interface JobOptions {
   maxFrames?: number;
   dateRange?: { from: string; to: string };
+  overlay?: { enabled: boolean; dateFormat: "eu" | "us" };
 }
 
 export default function Home() {
@@ -20,6 +21,8 @@ export default function Home() {
   const [maxFrames, setMaxFrames] = useState(180);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [overlayEnabled, setOverlayEnabled] = useState(false);
+  const [overlayFormat, setOverlayFormat] = useState<"eu" | "us">("eu");
   const dashboardRef = useRef<HTMLDivElement>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -37,6 +40,9 @@ export default function Home() {
           from: dateFrom ? dateFrom.replace(/-/g, "") : "",
           to: dateTo ? dateTo.replace(/-/g, "") : "",
         };
+      }
+      if (overlayEnabled) {
+        options.overlay = { enabled: true, dateFormat: overlayFormat };
       }
 
       const res = await fetch("/api/jobs", {
@@ -174,6 +180,43 @@ export default function Home() {
                   <p className="text-[10px] text-[var(--muted)]">
                     Leave empty for the full archive range (from 1996)
                   </p>
+                </div>
+
+                {/* Date Overlay */}
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2 text-xs font-medium text-[var(--muted)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={overlayEnabled}
+                      onChange={(e) => setOverlayEnabled(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                    Show date overlay in video
+                  </label>
+                  {overlayEnabled && (
+                    <div className="flex gap-4 pl-5">
+                      <label className="flex items-center gap-1.5 text-xs text-[var(--muted)] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="dateFormat"
+                          checked={overlayFormat === "eu"}
+                          onChange={() => setOverlayFormat("eu")}
+                          className="accent-[var(--accent)]"
+                        />
+                        DD.MM.YYYY
+                      </label>
+                      <label className="flex items-center gap-1.5 text-xs text-[var(--muted)] cursor-pointer">
+                        <input
+                          type="radio"
+                          name="dateFormat"
+                          checked={overlayFormat === "us"}
+                          onChange={() => setOverlayFormat("us")}
+                          className="accent-[var(--accent)]"
+                        />
+                        MM/DD/YYYY
+                      </label>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

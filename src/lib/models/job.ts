@@ -24,11 +24,17 @@ export interface FrameResult {
   retryable?: boolean;
 }
 
+export interface OverlayOptions {
+  enabled: boolean;
+  dateFormat: "eu" | "us";
+}
+
 export interface JobOptions {
   maxFrames?: number;
   holdSeconds?: number;
   dateRange?: { from: string; to: string };
   resolution?: { width: number; height: number };
+  overlay?: OverlayOptions;
 }
 
 export interface JobProgress {

@@ -11,6 +11,67 @@ export interface EncodeOptions {
   onProgress?: (percent: number) => void;
   /** Optional explicit list of frame files. If omitted, scans inputDir. */
   frameFiles?: string[];
+  /** Timestamps (YYYYMMDDHHMMSS) per frame, 1:1 with frameFiles order. */
+  timestamps?: string[];
+  /** Overlay settings for date display. */
+  overlay?: { dateFormat: "eu" | "us" };
+}
+
+/**
+ * Format a Wayback 14-char timestamp as a display date.
+ * EU: DD.MM.YYYY, US: MM/DD/YYYY
+ */
+function formatOverlayDate(ts: string, format: "eu" | "us"): string {
+  const y = ts.slice(0, 4);
+  const m = ts.slice(4, 6);
+  const d = ts.slice(6, 8);
+  return format === "eu" ? `${d}.${m}.${y}` : `${m}/${d}/${y}`;
+}
+
+/**
+ * Burn date overlay onto frame PNGs using sharp + SVG text.
+ * Creates copies with "-overlay" suffix, returns new file paths.
+ */
+async function burnOverlayOnFrames(
+  frameFiles: string[],
+  timestamps: string[],
+  dateFormat: "eu" | "us"
+): Promise<string[]> {
+  const sharp = (await import("sharp")).default;
+  const overlayPaths: string[] = [];
+
+  for (let i = 0; i < frameFiles.length; i++) {
+    const text = formatOverlayDate(timestamps[i], dateFormat);
+    const parsed = path.parse(frameFiles[i]);
+    const overlayPath = path.join(parsed.dir, `${parsed.name}-overlay${parsed.ext}`);
+
+    // Get image dimensions
+    const meta = await sharp(frameFiles[i]).metadata();
+    const imgW = meta.width ?? 1280;
+    const imgH = meta.height ?? 800;
+
+    // SVG text overlay: white text on semi-transparent black box, bottom-left
+    const fontSize = Math.round(imgH * 0.03);
+    const padX = 24;
+    const padY = 8;
+    const boxW = fontSize * text.length * 0.62 + padX * 2;
+    const boxH = fontSize + padY * 2;
+    const boxX = 20;
+    const boxY = imgH - boxH - 20;
+
+    const svg = `<svg width="${imgW}" height="${imgH}">
+      <rect x="${boxX}" y="${boxY}" width="${boxW}" height="${boxH}" rx="4" fill="rgba(0,0,0,0.55)"/>
+      <text x="${boxX + padX}" y="${boxY + padY + fontSize * 0.85}" font-family="monospace, sans-serif" font-size="${fontSize}" fill="white">${text}</text>
+    </svg>`;
+
+    await sharp(frameFiles[i])
+      .composite([{ input: Buffer.from(svg), top: 0, left: 0 }])
+      .toFile(overlayPath);
+
+    overlayPaths.push(overlayPath);
+  }
+
+  return overlayPaths;
 }
 
 /**
@@ -68,9 +129,24 @@ export async function encode(options: EncodeOptions): Promise<string> {
   const height =
     options.resolution?.height ?? CONFIG.screenshot.viewport.height;
 
-  const frameFiles = options.frameFiles ?? await getOrderedFrames(options.inputDir);
+  let frameFiles = options.frameFiles ?? await getOrderedFrames(options.inputDir);
   if (frameFiles.length === 0) {
     throw new Error("No frames found to encode");
+  }
+
+  // Burn date overlay onto frames if enabled
+  let overlayFiles: string[] | null = null;
+  if (
+    options.overlay &&
+    options.timestamps &&
+    options.timestamps.length === frameFiles.length
+  ) {
+    overlayFiles = await burnOverlayOnFrames(
+      frameFiles,
+      options.timestamps,
+      options.overlay.dateFormat
+    );
+    frameFiles = overlayFiles;
   }
 
   const concatPath = path.join(options.inputDir, "frames.txt");
@@ -137,7 +213,14 @@ export async function encode(options: EncodeOptions): Promise<string> {
       reject(new Error(`FFmpeg failed to start: ${err.message}`));
     });
 
-    proc.on("close", (code) => {
+    proc.on("close", async (code) => {
+      // Clean up overlay files
+      if (overlayFiles) {
+        for (const f of overlayFiles) {
+          try { await fs.unlink(f); } catch { /* ignore */ }
+        }
+      }
+
       if (code === 0) {
         options.onProgress?.(100);
         resolve(options.outputPath);
