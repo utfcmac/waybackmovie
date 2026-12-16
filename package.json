@@ -11,17 +11,17 @@
     "postinstall": "npm run setup:hooks"
   },
   "dependencies": {
-    "next": "latest",
-    "playwright": "latest",
-    "react": "latest",
-    "react-dom": "latest"
+    "next": "16.5.2",
+    "playwright": "1.66.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
+    "@tailwindcss/postcss": "4.3.5",
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
-    "tailwindcss": "^4",
-    "typescript": "latest"
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
   }
 }
